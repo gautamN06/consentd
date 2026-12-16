@@ -1,42 +1,96 @@
 # consentd
 
-A small Go service that answers one question: **may we use this user's data of this category for this purpose, and why?**
-Inspired by how consent and privacy platforms make data-use decisions. Every answer includes a decision trace showing which rules applied.
+consentd is a small Go service that answers this question: **can we use this person's data for this purpose?**
+
+You send it a request with a user, a region, a type of data, and a purpose. It replies allowed or denied, and will tell you why that is. I built it to learn how consent and data-use rules work in privacy software.
+
+## How a decision is made
+
+1. Look through the rules and keep the ones that match the request. A rule can use `*` to match anything.
+2. If more than one rule matches, the one with the highest priority wins. On a tie, deny wins.
+3. The winning rule has an effect:
+   - `allow`: the answer is yes.
+   - `deny`: the answer is no.
+   - `require_consent`: the answer is yes only if that user has said yes to that purpose.
+4. If no rule matches, the answer is no.
+
+Every response includes a trace listing which rules applied, so a decision can always be explained.
+
+Example: with the sample rules, using email data for advertising in the EU is denied until the user consents. Using location data for advertising is denied even with consent, because the `no-location-ads` rule has a higher priority than the EU consent rule.
 
 ## Run it
 
-```bash
-go test ./...
-go run ./cmd/server            # listens on :8080
+Go and Docker needed. commands below are for Windows PowerShell.
 
-curl -s -XPOST localhost:8080/v1/decide -d \
-  '{"user_id":"u1","region":"EU","data_category":"email","purpose":"advertising"}'
-# denied: no consent on record
+Start Postgres (I use port 5433 because 5432 was already taken on my machine):
 
-curl -s -XPUT localhost:8080/v1/consent -d \
-  '{"user_id":"u1","purpose":"advertising","granted":true}'
-# decide again: now allowed
+```
+docker run --name consentd-db -e POSTGRES_PASSWORD=devpass -e POSTGRES_DB=consentd -p 5433:5432 -d postgres:16
 ```
 
-## How decisions work
-1. Find every rule whose region, data category, and purpose match (`*` matches anything).
-2. The highest-priority match wins. On a tie, **deny wins**.
-3. `allow` and `deny` decide immediately. `require_consent` checks the user's recorded consent.
-4. No matching rule means **default deny**.
+Wait a few seconds and then create the tables and load the sample rules:
 
-## Layout
-- `internal/engine`: pure decision logic (no HTTP or DB), table-driven tests, benchmark
-- `internal/store`: `Store` interface and in-memory implementation
-- `internal/api`: HTTP handlers (`POST /v1/decide`, `PUT /v1/consent`, `GET /healthz`) and `httptest` tests
-- `db/schema.sql`: Postgres schema for policies, consents, and a decision log
+```
+Get-Content db\schema.sql | docker exec -i consentd-db psql -U postgres -d consentd
+Get-Content db\seed.sql | docker exec -i consentd-db psql -U postgres -d consentd
+```
 
-## Results (fill in with your own measurements)
-- `BenchmarkDecide`: ~660 ns/op, 5 allocs/op (5 rules, one machine)
-- Load test (`hey` or `k6`): _req/s and p95 latency: TODO_
+Start the server:
 
-## Roadmap
-- [ ] Postgres `Store` implementation (using `db/schema.sql`)
-- [ ] Persist every decision with its trace to the `decisions` table
-- [ ] React + TypeScript page showing a decision and its reasoning
-- [ ] Rate-limit middleware (reuse your Python rate limiter's algorithm in Go)
-- [ ] Load test and a short write-up of what you found
+```
+$env:DATABASE_URL="postgres://postgres:devpass@localhost:5433/consentd?sslmode=disable"
+go run ./cmd/server
+```
+
+If `DATABASE_URL` isn't set the server uses an in-memory store instead and everything is lost when it stops.
+
+in a second terminal do this: 
+
+```
+# ask: denied, because there's no consent on record
+Invoke-RestMethod -Method Post -Uri http://localhost:8080/v1/decide -ContentType "application/json" -Body '{"user_id":"u1","region":"EU","data_category":"email","purpose":"advertising"}'
+
+# record consent
+Invoke-RestMethod -Method Put -Uri http://localhost:8080/v1/consent -ContentType "application/json" -Body '{"user_id":"u1","purpose":"advertising","granted":true}'
+
+# ask again: allowed
+```
+
+Add `| ConvertTo-Json -Depth 5` to the decide request to see the full trace.
+
+Run the tests:
+
+```
+go test ./...
+```
+
+The Postgres tests are skipped unless you set `TEST_DATABASE_URL` to a database that has the schema and sample rules loaded.
+
+## API
+
+| Endpoint | What it does |
+|---|---|
+| `POST /v1/decide` | Takes `user_id`, `region`, `data_category`, `purpose`. Returns `allowed`, `reason`, and `trace`. |
+| `PUT /v1/consent` | Takes `user_id`, `purpose`, `granted`. Saves or updates that user's consent. |
+| `GET /healthz` | Returns `ok`. |
+
+## Project layout
+
+- `internal/engine`: the decision logic. It doesn't know about HTTP or databases.
+- `internal/store`: where rules and consent are kept. There is an in-memory version and a Postgres version, both behind the same `Store` interface.
+- `internal/api`: the HTTP handlers.
+- `db`: the Postgres schema and sample rules.
+
+## What I learned
+
+- Keeping the engine separate from storage meant I could add Postgres without changing any decision code.
+- My consent data disappeared whenever the server restarted, because it was only in memory. Seeing that happen is what made the database make sense.
+- If the database can't be reached when checking consent, the service treats it as "no consent" and denies the request.
+
+## Limitations
+
+- Decisions aren't saved anywhere yet. There's a `decisions` table in the schema, but nothing writes to it.
+- Rules are loaded when the server starts, so changing a rule means restarting.
+- There's no authentication. Anyone who can reach the API can change consent.
+- Consent is simplified. There is no expiry, no policy versions, and no legal bases.
+- I haven't load tested it, so I have no performance numbers yet.
