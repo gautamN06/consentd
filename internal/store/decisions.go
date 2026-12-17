@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-//what was asked, what was answered, and why
+// what was asked, what was answered, and why
 type DecisionRecord struct {
 	ID        int64              `json:"id"`
 	UserID    string             `json:"user_id"`
@@ -16,8 +16,8 @@ type DecisionRecord struct {
 	DecidedAt time.Time          `json:"decided_at"`
 }
 
-//A store that can remember decisions implements it
-//the in-memory store does not.
+// A store that can remember decisions implements it
+// the in-memory store does not.
 type DecisionLog interface {
 	LogDecision(req engine.Request, d engine.Decision)
 	RecentDecisions(userID string, limit int) ([]DecisionRecord, error)

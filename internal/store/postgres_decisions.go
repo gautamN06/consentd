@@ -35,7 +35,7 @@ func (p *Postgres) LogDecision(req engine.Request, d engine.Decision) {
 	}
 }
 
-//returns a user's most recent decisions, the newest ones are first.
+// returns a user's most recent decisions, the newest ones are first.
 func (p *Postgres) RecentDecisions(userID string, limit int) ([]DecisionRecord, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
