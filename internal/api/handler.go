@@ -4,6 +4,7 @@ package api
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 
 	"github.com/gautamN06/consentd/internal/engine"
 	"github.com/gautamN06/consentd/internal/store"
@@ -20,6 +21,7 @@ func (h *Handler) Routes() http.Handler {
 	})
 	mux.HandleFunc("POST /v1/decide", h.decide)
 	mux.HandleFunc("PUT /v1/consent", h.putConsent)
+	mux.HandleFunc("GET /v1/decisions", h.listDecisions)
 	return mux
 }
 
@@ -32,7 +34,13 @@ func (h *Handler) decide(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	writeJSON(w, http.StatusOK, engine.Decide(h.Store.Rules(), h.Store, req))
+	d := engine.Decide(h.Store.Rules(), h.Store, req)
+
+	//if store remembers decisions, save for audit trial 
+	if log, ok := h.Store.(store.DecisionLog); ok {
+		log.LogDecision(req, d)
+	}
+	writeJSON(w, http.StatusOK, d)
 }
 
 type consentBody struct {
@@ -73,4 +81,33 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+//answers what did we decide for this user, and why?
+func (h *Handler) listDecisions(w http.ResponseWriter, r *http.Request) {
+	log, ok := h.Store.(store.DecisionLog)
+	if !ok {
+		writeError(w, http.StatusNotImplemented, "this store does not keep a decision log")
+		return
+	}
+	userID := r.URL.Query().Get("user_id")
+	if userID == "" {
+		writeError(w, http.StatusBadRequest, "user_id query parameter is required")
+		return
+	}
+	limit := 20
+	if s := r.URL.Query().Get("limit"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 || n > 100 {
+			writeError(w, http.StatusBadRequest, "limit must be a number from 1 to 100")
+			return
+		}
+		limit = n
+	}
+	records, err := log.RecentDecisions(userID, limit)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "could not read decisions")
+		return
+	}
+	writeJSON(w, http.StatusOK, records)
 }
