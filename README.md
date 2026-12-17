@@ -1,34 +1,38 @@
 # consentd
 
-consentd is a small Go service that answers this question: **can we use this person's data for this purpose?**
+consentd is a small Go service that decides whether a company is allowed to use someone's data for a certain purpose.
 
-You send it a request with a user, a region, a type of data, and a purpose. It replies allowed or denied, and will tell you why that is. I built it to learn how consent and data-use rules work in privacy software.
+I made it to learn how consent and data-use rules work in privacy software. It's a simplified model, not a real compliance tool.
 
-## How a decision is made
+## What it does
 
-1. Look through the rules and keep the ones that match the request. A rule can use `*` to match anything.
-2. If more than one rule matches, the one with the highest priority wins. On a tie, deny wins.
-3. The winning rule has an effect:
+You send a request with four things: a user, a region, a kind of data, and a purpose. Say, user `u1`, the EU, email, advertising. consentd answers allowed or denied, with a reason.
+
+Here's how it decides:
+
+1. It finds every rule that matches the request. A rule can use `*` to match anything.
+2. If more than one rule matches, the highest priority wins. If priorities tie, deny wins.
+3. The winning rule does one of three things:
    - `allow`: the answer is yes.
    - `deny`: the answer is no.
-   - `require_consent`: the answer is yes only if that user has said yes to that purpose.
+   - `require_consent`: the answer is yes only if that user has already said yes to that purpose.
 4. If no rule matches, the answer is no.
 
-Every response includes a trace listing which rules applied, so a decision can always be explained.
+Every answer comes with a trace that lists which rules applied, so you can see why a request was allowed or denied. With the Postgres store, each decision and its trace are also saved so you can look them up later.
 
-Example: with the sample rules, using email data for advertising in the EU is denied until the user consents. Using location data for advertising is denied even with consent, because the `no-location-ads` rule has a higher priority than the EU consent rule.
+For example, with the sample rules, using email for advertising in the EU is denied until the user consents. Using location data for advertising is denied even if the user consents, because `no-location-ads` has a higher priority than the EU consent rule.
 
-## Run it
+## Running it
 
-Go and Docker needed. commands below are for Windows PowerShell.
+You need Go 1.22 or newer and Docker. The commands here are for Windows PowerShell, since that's what I used.
 
-Start Postgres (I use port 5433 because 5432 was already taken on my machine):
+Start Postgres. I use port 5433 because something on my machine was already using 5432:
 
 ```
 docker run --name consentd-db -e POSTGRES_PASSWORD=devpass -e POSTGRES_DB=consentd -p 5433:5432 -d postgres:16
 ```
 
-Wait a few seconds and then create the tables and load the sample rules:
+Give it a few seconds, then create the tables and load the sample rules:
 
 ```
 Get-Content db\schema.sql | docker exec -i consentd-db psql -U postgres -d consentd
@@ -42,67 +46,74 @@ $env:DATABASE_URL="postgres://postgres:devpass@localhost:5433/consentd?sslmode=d
 go run ./cmd/server
 ```
 
-If `DATABASE_URL` isn't set the server uses an in-memory store instead and everything is lost when it stops.
+If you don't set `DATABASE_URL`, the server uses an in-memory store instead. That works, but everything is gone when you stop it.
 
-in a second terminal do this: 
+In a second terminal, try a request:
 
 ```
-# ask: denied, because there's no consent on record
 Invoke-RestMethod -Method Post -Uri http://localhost:8080/v1/decide -ContentType "application/json" -Body '{"user_id":"u1","region":"EU","data_category":"email","purpose":"advertising"}'
-
-# record consent
-Invoke-RestMethod -Method Put -Uri http://localhost:8080/v1/consent -ContentType "application/json" -Body '{"user_id":"u1","purpose":"advertising","granted":true}'
-
-# ask again: allowed
 ```
 
-Add `| ConvertTo-Json -Depth 5` to the decide request to see the full trace.
+That should be denied, because u1 hasn't given consent. Record consent and ask again:
 
-Run the tests:
+```
+Invoke-RestMethod -Method Put -Uri http://localhost:8080/v1/consent -ContentType "application/json" -Body '{"user_id":"u1","purpose":"advertising","granted":true}'
+```
+
+Now the same decide request should come back allowed. Add `| ConvertTo-Json -Depth 5` to the end of it to see the full trace.
+
+## Tests
 
 ```
 go test ./...
 ```
 
-The Postgres tests are skipped unless you set `TEST_DATABASE_URL` to a database that has the schema and sample rules loaded.
+The tests for the Postgres store need a real database, so they're skipped unless you set `TEST_DATABASE_URL` to one that already has the schema and sample rules loaded.
 
 ## API
 
 | Endpoint | What it does |
 |---|---|
-| `POST /v1/decide` | Takes `user_id`, `region`, `data_category`, `purpose`. Returns `allowed`, `reason`, and `trace`. |
-| `PUT /v1/consent` | Takes `user_id`, `purpose`, `granted`. Saves or updates that user's consent. |
+| `POST /v1/decide` | Takes `user_id`, `region`, `data_category`, and `purpose`. Returns `allowed`, `reason`, and `trace`. |
+| `PUT /v1/consent` | Takes `user_id`, `purpose`, and `granted`. Saves or updates that user's consent. |
+| `GET /v1/decisions?user_id=u1&limit=20` | Returns that user's most recent decisions with their traces, newest first. `limit` can be 1 to 100. Only works with the Postgres store. |
 | `GET /healthz` | Returns `ok`. |
-
 
 ## Performance
 
-I load tested the decision endpoint with `hey` (5,000 requests, 20 concurrent clients). The server, `hey`, and Postgres (in Docker) all ran on the same laptop, so treat the numbers as rough.
+I load tested `/v1/decide` with [hey](https://github.com/rakyll/hey): 5,000 requests, 20 at a time. The server, hey, and Postgres (in Docker) were all running on my laptop, so take the numbers as rough.
 
 | Store | Requests/sec | p95 latency |
 |---|---|---|
 | Postgres (3 runs) | 1,674 to 1,775 | 24 to 25 ms |
 | In-memory | about 39,000 | about 1.2 ms |
 
-Each decision does two database calls (a consent lookup and a write to the decision log), which is where nearly all the time goes. I haven't tested which of the two costs more. One thing I'd try next is writing the log in the background.
+Every decision makes two database calls, one to look up consent and one to write the decision log. Almost all of the time goes there. I haven't measured which of the two costs more. Writing the log in the background is the first thing I'd try.
 
-## Project layout
+To run it yourself, start the server and run:
 
-- `internal/engine`: the decision logic. It doesn't know about HTTP or databases.
-- `internal/store`: where rules and consent are kept. There is an in-memory version and a Postgres version, both behind the same `Store` interface.
-- `internal/api`: the HTTP handlers.
-- `db`: the Postgres schema and sample rules.
+```
+hey -n 5000 -c 20 -m POST -H "Content-Type: application/json" -D body.json http://localhost:8080/v1/decide
+```
+
+`body.json` is in the repo.
+
+## How the code is organized
+
+- `internal/engine` is the decision logic. It doesn't know anything about HTTP or databases.
+- `internal/store` is where rules, consent, and decisions are kept. There's an in-memory version and a Postgres version. Both fit the same `Store` interface.
+- `internal/api` has the HTTP handlers.
+- `db` has the Postgres schema and the sample rules.
 
 ## What I learned
 
-- Keeping the engine separate from storage meant I could add Postgres without changing any decision code.
-- My consent data disappeared whenever the server restarted, because it was only in memory. Seeing that happen is what made the database make sense.
-- If the database can't be reached when checking consent, the service treats it as "no consent" and denies the request.
+- Keeping the engine separate from storage meant I could add Postgres without touching any of the decision code.
+- At first, consent only lived in memory, so it vanished every time I restarted the server. Seeing that happen is what made the database make sense to me.
+- If the database can't be reached when the service checks consent, it treats that as "no consent" and denies the request. I'd rather it fail closed than let something through by accident.
 
-## Limitations
+## What's missing in it 
 
-- Decisions aren't saved anywhere yet. There's a `decisions` table in the schema, but nothing writes to it.
-- Rules are loaded when the server starts, so changing a rule means restarting.
+- Rules are loaded when the server starts, so changing a rule means restarting it.
 - There's no authentication. Anyone who can reach the API can change consent.
-- Consent is simplified. There is no expiry, no policy versions, and no legal bases.
-- I haven't load tested it, so I have no performance numbers yet.
+- Consent is simplified. There's no expiry, no policy versions, and no legal bases.
+- Each decision waits for its log entry to be written before the response goes out, which slows it down.
