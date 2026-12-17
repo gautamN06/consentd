@@ -36,7 +36,7 @@ func (h *Handler) decide(w http.ResponseWriter, r *http.Request) {
 	}
 	d := engine.Decide(h.Store.Rules(), h.Store, req)
 
-	//if store remembers decisions, save for audit trial 
+	//if store remembers decisions, save for audit trial
 	if log, ok := h.Store.(store.DecisionLog); ok {
 		log.LogDecision(req, d)
 	}
@@ -83,7 +83,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
-//answers what did we decide for this user, and why?
+// answers what did we decide for this user, and why?
 func (h *Handler) listDecisions(w http.ResponseWriter, r *http.Request) {
 	log, ok := h.Store.(store.DecisionLog)
 	if !ok {

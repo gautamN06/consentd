@@ -1,8 +1,8 @@
-package store 
+package store
 
 import (
-	"time"
 	"github.com/gautamN06/consentd/internal/engine"
+	"time"
 )
 
 //what was asked, what was answered, and why

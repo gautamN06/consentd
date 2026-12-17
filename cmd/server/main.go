@@ -1,11 +1,11 @@
 package main
 
 import (
+	"context"
 	"log"
 	"net/http"
 	"os"
 	"time"
-	"context"
 
 	"github.com/gautamN06/consentd/internal/api"
 	"github.com/gautamN06/consentd/internal/engine"
@@ -28,16 +28,16 @@ func main() {
 	if addr == "" {
 		addr = ":8080"
 	}
-	var st store.Store 
+	var st store.Store
 	if dsn := os.Getenv("DATABASE_URL"); dsn != "" {
 		pg, err := store.NewPostgres(context.Background(), dsn)
 		if err != nil {
 			log.Fatalf("postgres: %v", err)
 		}
 		defer pg.Close()
-		st = pg 
+		st = pg
 		log.Printf("using Postgres store (%d policies loaded)", len(pg.Rules()))
-	}else{
+	} else {
 		st = store.NewMemory(seedRules())
 		log.Printf("DATABASE_URL not set: using in-memory store (data is lost on restart)")
 	}
