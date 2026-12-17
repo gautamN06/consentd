@@ -74,6 +74,18 @@ The Postgres tests are skipped unless you set `TEST_DATABASE_URL` to a database 
 | `PUT /v1/consent` | Takes `user_id`, `purpose`, `granted`. Saves or updates that user's consent. |
 | `GET /healthz` | Returns `ok`. |
 
+
+## Performance
+
+I load tested the decision endpoint with `hey` (5,000 requests, 20 concurrent clients). The server, `hey`, and Postgres (in Docker) all ran on the same laptop, so treat the numbers as rough.
+
+| Store | Requests/sec | p95 latency |
+|---|---|---|
+| Postgres (3 runs) | 1,674 to 1,775 | 24 to 25 ms |
+| In-memory | about 39,000 | about 1.2 ms |
+
+Each decision does two database calls (a consent lookup and a write to the decision log), which is where nearly all the time goes. I haven't tested which of the two costs more. One thing I'd try next is writing the log in the background.
+
 ## Project layout
 
 - `internal/engine`: the decision logic. It doesn't know about HTTP or databases.
