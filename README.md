@@ -62,6 +62,21 @@ Invoke-RestMethod -Method Put -Uri http://localhost:8080/v1/consent -ContentType
 
 Now the same decide request should come back allowed. Add `| ConvertTo-Json -Depth 5` to the end of it to see the full trace.
 
+
+## Rate Limiting
+
+It's off by default. if you want to turn it on you should set how many requests the client can make per minute before you start the server 
+
+$env:RATE_LIMIT_PER_MINUTE="60"
+
+We tell clients apart by their IP address. If a client goes over the limit, they will revieve an error. '/healthz' is never limited. Don't turn it on when you load test, or most requests will be rejected. 
+
+we use a siliding window counter 
+
+
+
+
+
 ## Tests
 
 ```
@@ -104,6 +119,9 @@ hey -n 5000 -c 20 -m POST -H "Content-Type: application/json" -D body.json http:
 - `internal/store` is where rules, consent, and decisions are kept. There's an in-memory version and a Postgres version. Both fit the same `Store` interface.
 - `internal/api` has the HTTP handlers.
 - `db` has the Postgres schema and the sample rules.
+
+- The rate limiter keeps its count in memory so it only works with a single server 
+- clients can be told apart by their IP address, so users behind same proxy share a limit 
 
 ## What I learned
 

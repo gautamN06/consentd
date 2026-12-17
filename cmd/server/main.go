@@ -5,10 +5,12 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/gautamN06/consentd/internal/api"
 	"github.com/gautamN06/consentd/internal/engine"
+	"github.com/gautamN06/consentd/internal/ratelimit"
 	"github.com/gautamN06/consentd/internal/store"
 )
 
@@ -43,9 +45,23 @@ func main() {
 	}
 	h := &api.Handler{Store: st}
 
+	var handler http.Handler = h.Routes()
+	if s := os.Getenv("RATE_LIMIT_PER_MINUTE"); s != "" {
+		n, err := strconv.Atoi(s)
+		if err != nil || n < 1 {
+			log.Fatalf("RATE_LIMIT_PER_MINUTE must be a positive number, got %q", s)
+		}
+		limiter, err := ratelimit.New(n, time.Minute)
+		if err != nil {
+			log.Fatal(err)
+		}
+		handler = api.RateLimit(limiter, handler)
+		log.Printf("rate limiting on: %d requests per minute per client", n)
+	}
+
 	srv := &http.Server{
 		Addr:              addr,
-		Handler:           h.Routes(),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	log.Printf("consentd listening on %s", addr)
