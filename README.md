@@ -63,6 +63,21 @@ Invoke-RestMethod -Method Put -Uri http://localhost:8080/v1/consent -ContentType
 Now the same decide request should come back allowed. Add `| ConvertTo-Json -Depth 5` to the end of it to see the full trace.
 
 
+## Web UI
+
+A small React + TypeScript frontend (Vite) is in `web/`. It allows you to submit a decision request and see the decision with its full rule trace. You can also grant or revoke consent, and browse a user's decision history.
+
+With the server running (use Postgres, since the history log needs it):
+
+```powershell
+cd web
+npm install
+npm run dev
+```
+
+Then open http://localhost:5173. The server allows that origin through CORS by default and set `CORS_ORIGIN` to change it.
+
+
 ## Rate Limiting
 
 It's off by default. if you want to turn it on you should set how many requests the client can make per minute before you start the server 
