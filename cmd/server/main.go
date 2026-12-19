@@ -63,7 +63,7 @@ func main() {
 	if origin == "" {
 		origin = "http://localhost:5173"
 	}
-	handler = api.CORS(origin, handler) 
+	handler = api.CORS(origin, handler)
 
 	srv := &http.Server{
 		Addr:              addr,
