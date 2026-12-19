@@ -59,6 +59,12 @@ func main() {
 		log.Printf("rate limiting on: %d requests per minute per client", n)
 	}
 
+	origin := os.Getenv("CORS_ORIGIN")
+	if origin == "" {
+		origin = "http://localhost:5173"
+	}
+	handler = api.CORS(origin, handler) 
+
 	srv := &http.Server{
 		Addr:              addr,
 		Handler:           handler,
